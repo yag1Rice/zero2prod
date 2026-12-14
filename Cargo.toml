@@ -3,4 +3,19 @@ name = "zero2prod"
 version = "0.1.0"
 edition = "2024"
 
+# https://chatgpt.com/share/e/6b205ac2-253c-83e9-baa4-1498b6f50b84 How binaries work in Rust with modules and Cargo
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+path = "src/main.rs"
+name = "zero2prod"
+
 [dependencies]
+actix-web = "4"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+# Dev dependencies are used exclusively when running tests or examples
+# They do not get included in the final application binary!
+[dev-dependencies]
+reqwest = "0.13.5"
