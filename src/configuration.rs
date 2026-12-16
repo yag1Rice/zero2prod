@@ -1,6 +1,5 @@
-
 #[derive(serde::Deserialize)]
-    pub struct DatabaseSettings {
+pub struct DatabaseSettings {
     pub username: String,
     pub password: String,
     pub port: u16,

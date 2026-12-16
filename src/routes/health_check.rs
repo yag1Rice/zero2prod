@@ -1,4 +1,4 @@
-use actix_web::{HttpResponse};
+use actix_web::HttpResponse;
 
 // In Actix Web, functions needs to be asynchronous when used directly as a route handler with (e.g., .to(health_check)).
 // The idiomatic approach is to use async fn, even when the handler doesn't perform any asynchronous operations:

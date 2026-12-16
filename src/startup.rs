@@ -1,7 +1,7 @@
-use actix_web::{dev::Server, web, App, HttpServer};
-use std::net::TcpListener;
 use crate::routes::{health_check, subscribe};
+use actix_web::{App, HttpServer, dev::Server, web};
 use sqlx::PgPool;
+use std::net::TcpListener;
 // We return `Server` and we dropped the `async` keyword
 // We have no .await call, so it is not needed anymore.
 // listener:  we will bind the port on our own with TcpListener and then hand that over to the HttpServer using listen
@@ -9,7 +9,8 @@ pub fn run(listener: TcpListener, dp_conn_pool: PgPool) -> Result<Server, std::i
     // Wrap the connection in a smart pointer
     let connection = web::Data::new(dp_conn_pool);
 
-    let server = HttpServer::new(move || { // This creates a new Actix Web application factory. 
+    let server = HttpServer::new(move || {
+        // This creates a new Actix Web application factory.
         // The closure is called for each thread that the server runs on, allowing you to create a new instance of your application for each thread.
         // Actix Web uses multiple worker threads to handle incoming HTTP requests concurrently. Each worker needs its own application instance.
         // In Rust, the move keyword forces a closure to capture variables from its surrounding scope by value rather than by reference.
@@ -20,17 +21,15 @@ pub fn run(listener: TcpListener, dp_conn_pool: PgPool) -> Result<Server, std::i
             .route("/subscriptions", web::post().to(subscribe))
             // Register the connection as part of the application state. Get a pointer copy and attach it to the application state
             .app_data(connection.clone()) // You can add information to the application state using the app_data method on App.
-        })
-        .listen(listener)? // This binds the server to the specified address and port from the listener. The ? operator is used to propagate any errors that may occur during binding.
-        .run();
+    })
+    .listen(listener)? // This binds the server to the specified address and port from the listener. The ? operator is used to propagate any errors that may occur during binding.
+    .run();
 
     Ok(server)
-    // In Actix Web, Server is essentially a Future that represents the running HTTP server. 
+    // In Actix Web, Server is essentially a Future that represents the running HTTP server.
     // More precisely, Server is a struct that implements the Future trait.
-    // When you call .await on a Server, it will start listening on the address we specified indefinitely: 
+    // When you call .await on a Server, it will start listening on the address we specified indefinitely:
     // it will handle incoming requests as they arrive, but it will never shutdown or “complete” on its own.
     // This is why we need to call .await on the Server in main.rs, to start the server and keep it running until the program is terminated.
     // And this is why it can be passed to tokio::spawn in tests/health_check.rs, to run the server in the background while we perform our tests.
 }
-
-
