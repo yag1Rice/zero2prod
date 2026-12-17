@@ -1,0 +1,6 @@
+[advisories]
+ignore = [
+    { id = "RUSTSEC-2026-0258", reason = "h2 0.3 pinned by actix-http 3.x; low severity, no patched 0.3 release" },
+    { id = "RUSTSEC-2026-0594", reason = "cookie 0.16 pinned by actix-web 4; we never fork() and use no private cookies" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; pending migration to `time`" },
+]

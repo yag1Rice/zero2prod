@@ -16,7 +16,11 @@ async fn main() -> Result<(), std::io::Error> {
     let configuration = get_configuration().expect("Failed to read configuration.");
 
     let connection_pool =
-        PgPool::connect(&configuration.database.connection_string().expose_secret())
+        PgPool::connect(configuration.database.connection_string().expose_secret())
+            // Returning a reference to an input — valid because the input is guaranteed to live longer than the reference.
+            //In this case, the input is the connection string, which is guaranteed to live longer than the reference because it is owned by the configuration object,
+            // which is guaranteed to live longer than the connection pool because it is created before the connection pool and is not dropped until after the connection pool is dropped (e.g., when main returns).
+            // https://chatgpt.com/share/e/6b23838e-bd24-83ea-8265-2b09a5187bcc
             .await
             .expect("Failed to connect to Postgres.");
 
