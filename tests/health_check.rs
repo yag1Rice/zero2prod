@@ -1,8 +1,35 @@
+use once_cell::sync::Lazy;
+use secrecy::ExposeSecret;
 use sqlx::{Connection, Executor, PgConnection, PgPool};
 use std::net::TcpListener;
 use uuid::Uuid;
 use zero2prod::configuration::{DatabaseSettings, get_configuration};
 use zero2prod::startup::run;
+use zero2prod::telemetry::{get_subscriber, init_subscriber};
+
+// Ensure that the `tracing` stack is only initialized once using `once_cell`
+// Setting up subsriber for logging and tracing in tests.
+static TRACING: Lazy<()> = Lazy::new(|| {
+    let default_filter_level = "info".to_string();
+    let subscriber_name = "test".to_string();
+    // We cannot assign the output of `get_subscriber` to a variable based on the value of `TEST_LOG`
+    // because the sink is part of the type returned by `get_subscriber`, therefore they are not the same type.
+    // In Rust, an if/else expression must return the same type from both branches otherwise it will not compile
+    // i.e. something like this will not compile: let subscriber = if std::env::var("TEST_LOG").is_ok() {
+    //     get_subscriber(subscriber_name, default_filter_level, std::io::stdout)
+    // } else {
+    //     get_subscriber(subscriber_name, default_filter_level, std::io::sink)
+    // };
+    // The subscriber internally stores the writer factory, meaning its concrete type depends on the generic Sink parameter.
+
+    if std::env::var("TEST_LOG").is_ok() {
+        let subscriber = get_subscriber(subscriber_name, default_filter_level, std::io::stdout);
+        init_subscriber(subscriber);
+    } else {
+        let subscriber = get_subscriber(subscriber_name, default_filter_level, std::io::sink);
+        init_subscriber(subscriber);
+    };
+});
 
 pub struct TestApp {
     pub address: String, // Holds the address of the application instance, allowing us to make HTTP requests to it in our tests (e.g., hhttp://127.0.0.1:XXXX)
@@ -11,9 +38,11 @@ pub struct TestApp {
 
 pub async fn configure_database(config: &DatabaseSettings) -> PgPool {
     // Create database
-    let mut connection = PgConnection::connect(&config.connection_string_without_db())
-        .await
-        .expect("Failed to connect to Postgres");
+    let mut connection =
+        PgConnection::connect(&config.connection_string_without_db().expose_secret())
+            // ExposeSecret is used to get the underlying string from the Secret type, which is needed to connect to the database
+            .await
+            .expect("Failed to connect to Postgres");
 
     connection
         .execute(format!(r#"CREATE DATABASE "{}";"#, config.database_name).as_str())
@@ -21,7 +50,7 @@ pub async fn configure_database(config: &DatabaseSettings) -> PgPool {
         .expect("Failed to create database.");
 
     // Migrate database (run migrations)
-    let connection_pool = PgPool::connect(&config.connection_string())
+    let connection_pool = PgPool::connect(&config.connection_string().expose_secret())
         .await
         .expect("Failed to connect to Postgres.");
 
@@ -43,6 +72,10 @@ pub async fn configure_database(config: &DatabaseSettings) -> PgPool {
 // Spin up an instance of our application and returns its address (i.e. http://localhost:XXXX)
 // Function is async because we are using async operations inside it (e.g., connecting to the database)
 async fn spawn_app() -> TestApp {
+    // The first time `initialize` is invoked the code in `TRACING` is executed.
+    // All other invocations will instead skip execution.
+    Lazy::force(&TRACING);
+
     let listener = TcpListener::bind("127.0.0.1:0").expect("Failed to bind random port");
 
     // We retrieve the port assigned to us by the OS
