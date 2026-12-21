@@ -33,10 +33,12 @@ then
         -e POSTGRES_PASSWORD=${DB_PASSWORD} \
         -e POSTGRES_DB=${DB_NAME} \
         -p "${DB_PORT}":5432 \
-        -d postgres \
+        -d postgres:17 \
         postgres -N 1000
 # ^ Increased maximum number of connections for testing purposes
 fi
+ # publishes port 5432 inside the Docker container to port ${DB_PORT} on your local machine (the host).
+
 
 # Keep pinging Postgres until it's ready to accept commands
 export PGPASSWORD="${DB_PASSWORD}"

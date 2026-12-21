@@ -24,6 +24,7 @@ tracing-bunyan-formatter = "0.3"
 tracing-log = "0.1"
 secrecy = { version = "0.8", features = ["serde"] }
 tracing-actix-web = "0.5"
+serde-aux = "3"
 
 # Dev dependencies are used exclusively when running tests or examples
 # They do not get included in the final application binary!
@@ -43,3 +44,6 @@ features = [
     "chrono",
     "migrate"
 ]
+
+[profile.release]
+strip = true  # Automatically strip symbols from the binary.

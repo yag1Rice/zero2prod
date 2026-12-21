@@ -21,7 +21,7 @@ pub fn run(listener: TcpListener, dp_conn_pool: PgPool) -> Result<Server, std::i
             // Middlewares are added using the `wrap` method on `App`
             .wrap(TracingLogger::default()) // drop-in replacement of actix-web’s Logger, just based on tracing instead of log
             //tracing-actix-web generates a unique identifier for each incoming request, the request id.
-            // When TracingLogger creates the root request span, it records request_id on that span. 
+            // When TracingLogger creates the root request span, it records request_id on that span.
             // Any child spans created during the request have access to that parent span context.
             .route("/health_check", web::get().to(health_check))
             .route("/subscriptions", web::post().to(subscribe))
