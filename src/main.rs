@@ -1,4 +1,3 @@
-use secrecy::ExposeSecret;
 use sqlx::postgres::PgPoolOptions;
 use std::net::TcpListener;
 use zero2prod::configuration::get_configuration;
@@ -18,12 +17,7 @@ async fn main() -> Result<(), std::io::Error> {
     let connection_pool = PgPoolOptions::new()
         // connect_lazy returns a connection pool that will lazily establish connections to the database as needed.
         .acquire_timeout(std::time::Duration::from_secs(2))
-        .connect_lazy(&configuration.database.connection_string().expose_secret())
-        .expect("Failed to connect to Postgres.");
-    // Returning a reference to an input — valid because the input is guaranteed to live longer than the reference.
-    //In this case, the input is the connection string, which is guaranteed to live longer than the reference because it is owned by the configuration object,
-    // which is guaranteed to live longer than the connection pool because it is created before the connection pool and is not dropped until after the connection pool is dropped (e.g., when main returns).
-    // https://chatgpt.com/share/e/6b23838e-bd24-83ea-8265-2b09a5187bcc
+        .connect_lazy_with(configuration.database.with_db());
 
     // We have removed the hard-coded `8000` - it's now coming from our settings!
     let address = format!(

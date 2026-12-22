@@ -1,18 +1,26 @@
 use secrecy::ExposeSecret;
 use secrecy::Secret;
+use serde_aux::field_attributes::deserialize_number_from_string;
+use sqlx::ConnectOptions;
+use sqlx::postgres::PgConnectOptions;
 
 #[derive(serde::Deserialize)]
 pub struct DatabaseSettings {
     pub username: String,
     pub password: Secret<String>,
+    #[serde(deserialize_with = "deserialize_number_from_string")]
+    // Deserialize the port from a string to a u16 from the configuration file or environment variable
     pub port: u16,
     pub host: String,
     pub database_name: String,
+    // Determine if we demand the connection to be encrypted or not
+    pub require_ssl: bool,
 }
 
 // group together all configuration values related to our application address as opposed to just using a single u16 for the port
 #[derive(serde::Deserialize)]
 pub struct ApplicationSettings {
+    #[serde(deserialize_with = "deserialize_number_from_string")]
     pub port: u16,
     pub host: String,
 }
@@ -73,6 +81,7 @@ pub fn get_configuration() -> Result<Settings, config::ConfigError> {
 
     // Detect the running environment and default to `local` if unspecified.
     // We will use this to load either the `local` or `production` configuration file
+    // The environment variable APP_ENVIRONMENT is set in the Dockerfile to production, so when we run the application inside a Docker container, it will use the production configuration file.
     let environment: Environment = std::env::var("APP_ENVIRONMENT")
         .unwrap_or_else(|_| "local".to_string())
         .try_into()
@@ -83,33 +92,37 @@ pub fn get_configuration() -> Result<Settings, config::ConfigError> {
         config::File::from(configuration_directory.join(environment.as_str())).required(true),
     )?;
 
+    // Add in settings from environment variables (with a prefix of APP and '__' as separator)
+    // E.g. `APP_APPLICATION__PORT=5001 would set `Settings.application.port`
+    settings.merge(config::Environment::with_prefix("app").separator("__"))?;
+
     // Try to convert the configuration values it read into our Settings type
     settings.try_into()
 }
 
 // Implement the DatabaseSettings struct with methods to construct a connection string for PostgreSQL
 impl DatabaseSettings {
-    pub fn connection_string(&self) -> Secret<String> {
-        Secret::new(format!(
-            "postgres://{}:{}@{}:{}/{}",
-            self.username,
-            self.password.expose_secret(),
-            self.host,
-            self.port,
-            self.database_name
-        ))
+    pub fn with_db(&self) -> PgConnectOptions {
+        let options = self.without_db().database(&self.database_name); // Use the `database` method to specify the database name in the connection string
+        options.log_statements(tracing::log::LevelFilter::Trace) // Log all SQL statements executed by the connection pool at the Trace level (previously it was set to Info level)
     }
 
     // Construct a connection string without specifying the database name -
     // This is useful for creating a new database, as you need to connect to the server without specifying a database first.
-    pub fn connection_string_without_db(&self) -> Secret<String> {
-        Secret::new(format!(
-            "postgres://{}:{}@{}:{}",
-            self.username,
-            self.password.expose_secret(),
-            self.host,
-            self.port
-        ))
+    pub fn without_db(&self) -> PgConnectOptions {
+        let ssl_mode = if self.require_ssl {
+            sqlx::postgres::PgSslMode::Require
+        } else {
+            // Try an encrypted connection, fallback to unencrypted if it fails
+            sqlx::postgres::PgSslMode::Prefer
+        }; // semicolon terminates the let statement and indicates that the value of ssl_mode is the result of the if expression
+
+        PgConnectOptions::new()
+            .host(&self.host)
+            .username(&self.username)
+            .password(&self.password.expose_secret())
+            .port(self.port)
+            .ssl_mode(ssl_mode)
     }
 }
 // In Rust, when declaring a method on a struct, self does not always have to be a reference.
