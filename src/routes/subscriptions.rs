@@ -1,16 +1,39 @@
+use crate::domain::{NewSubscriber, SubscriberEmail, SubscriberName};
 use actix_web::{HttpResponse, web};
 use chrono::Utc;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+// Struct representing the form data for subscribing a new user that is received from the HTML form which collects the user's name and email.
 #[derive(serde::Deserialize)]
 pub struct FormData {
     name: String,
     email: String,
 }
 
-// When you use .await, your async task can temporarily suspend, allowing another task to execute on the same thread. Use .instrument() instead.
-//It is important to point out that tracing::instrument takes care as well to use Instrument::instrument if it is applied to an asynchronous function
+// Generally speaking, what do we gain by implementing TryFrom/TryInto?
+// Nothing shiny, no new functionality - we are “just” making our intent clearer.
+// We are spelling out “This is a type conversion!”.
+impl TryFrom<FormData> for NewSubscriber {
+    type Error = String;
+
+    // try_from (and try_into) takes care of the conversion from our wire format (the url-decoded data collected from a HTML form) to our domain model (NewSubscriber);
+    // Input value is consumed by the function, meaning it cannot be used after the conversion attempt.
+    fn try_from(value: FormData) -> Result<Self, Self::Error> {
+        // Self refers to the type implementing the trait, in this case NewSubscriber.
+        let name = SubscriberName::parse(value.name)?; // Parse the name from the form data into a SubscriberName type and return an error if it fails.
+        let email = SubscriberEmail::parse(value.email)?; // Parse the email from the form data into a SubscriberEmail type and return an error if it fails.
+        Ok(NewSubscriber { email, name }) // In Rust, you can omit field names when creating a struct if the variable names match the struct's field names (field init shorthand).
+    }
+    // Try From is the the function that attempts to convert one type into another, returning a Result to indicate success or failure.
+    // Try Into is the method version of TryFrom because it takes self as the input and returns a Result indicating success or failure.
+}
+
+// An async task can be suspended at an .await, letting other tasks run on the same thread.
+// Holding a `span.enter()` guard across an .await is therefore wrong: the span stays entered
+// while the task is suspended, so other tasks' logs can end up attached to it.
+// `Instrument::instrument` avoids this by entering the span on each poll and exiting when the poll returns.
+// `#[tracing::instrument]` handles this for us when applied to an async function.
 #[tracing::instrument(
     name = "Adding a new subscriber",
     skip(form, db_conn_pool),
@@ -19,47 +42,75 @@ pub struct FormData {
         subscriber_name= %form.name
     )
 )]
+
 // actix-web uses a type-map to represent its application state: a HashMap that stores arbitrary data
 // (using the Any type) against their unique type identifier (obtained via TypeId::of).
 // web::Data, when a new request comes in, computes the TypeId of the type you specified in the
-// signature (in our case PgPool) and checks if there is a record corresponding to it in the typemap. If there is one, it casts the retrieved Any value to the type you specified (TypeId is unique,
-// nothing to worry about) and passes it to your handler.
+// signature (in our case PgPool) and checks if there is a record corresponding to it in the typemap.
+// If there is one, it casts the retrieved Any value to the type you specified (TypeId is unique, nothing to worry about) and passes it to your handler
 // It is an interesting technique to perform what in other language ecosystems might be referred to as dependency injection!!!!
+
+// subscribe remains in charge of generating the HTTP response to the incoming HTTP request.
 pub async fn subscribe(form: web::Form<FormData>, db_conn_pool: web::Data<PgPool>) -> HttpResponse {
-    match insert_subscriber(&form, &db_conn_pool).await {
+    // `web::Form` is a wrapper around `FormData`
+    // `form.0` gives us access to the underlying `FormData` which is consumed by the `try_into` conversion.
+    let new_subscriber = match form.0.try_into() {
+        Ok(valid_subscriber) => valid_subscriber,
+        Err(_) => return HttpResponse::BadRequest().finish(),
+        // The match type-checks because `return` is an expression of type `!` (never): it exits the function without producing a value, so it can be coerced to the type of the other arms.
+    };
+
+    // Through deref coercion, Rust automatically converts a reference to one type into a reference to another when the expected type calls for it.
+    // This allows us to pass `&db_conn_pool` to `insert_subscriber` without worrying about the exact types.
+    // This is because the web::Data types implement Deref, allowing us to pass references to the underlying types directly.
+    // The rule is that if W: Deref<Target = T>, then &W can be coerced to &T. The compiler inserts the .deref() calls for you, as many as it needs
+    // It only works on references.
+    // If insert_subscriber took `db_conn_pool: PgPool` by value, passing `db_conn_pool` wouldn't compile:
+    // it's a `web::Data<PgPool>`, and deref coercion only converts `&Data<PgPool>` to `&PgPool`, never owned values.
+    match insert_subscriber(&new_subscriber, &db_conn_pool).await {
         Ok(_) => HttpResponse::Ok().finish(), // No semicolon here because we want to return the result of HttpResponse::Ok().finish() directly from the function
         Err(_) => HttpResponse::InternalServerError().finish(),
     }
 }
-// subscribe orchestrates the work to be done by calling the required routines and translates
-//their outcome into the proper response according to the rules and conventions of the HTTP protocol
 
 #[tracing::instrument(
     name = "Saving new subscriber details in the database",
-    skip(form, db_conn_pool)
+    skip(subscriber, db_conn_pool)
 )]
-pub async fn insert_subscriber(form: &FormData, db_conn_pool: &PgPool) -> Result<(), sqlx::Error> {
+pub async fn insert_subscriber(
+    subscriber: &NewSubscriber,
+    db_conn_pool: &PgPool,
+) -> Result<(), sqlx::Error> {
     sqlx::query!(
         r#"
         INSERT INTO subscriptions (id, email, name, subscribed_at)
         VALUES ($1, $2, $3, $4)
         "#,
         Uuid::new_v4(),
-        form.email,
-        form.name,
+        subscriber.email.as_ref(),
+        subscriber.name.as_ref(),
+        // `as_ref()` gives us a `&str` view of the validated name, in two steps:
+        // 1. Auto-ref (done by the compiler): `as_ref` takes `&self`, but `subscriber.name` is a `SubscriberName`,
+        //    so Rust borrows it for us: `subscriber.name` -> `&subscriber.name` (a `&SubscriberName`).
+        // 2. `as_ref` (our `AsRef<str>` impl in domain.rs): takes that `&SubscriberName` and returns `&self.0`,
+        //    a reference to the private inner `String`, which is coerced from `&String` to `&str`.
+        // Equivalent to: AsRef::<str>::as_ref(&subscriber.name)
+        // Nothing is moved or cloned: we only borrow the name for the query.
         Utc::now()
     )
     .execute(db_conn_pool)
     .await
     // This function can be used to pass through a successful result while handling an error.
-    // This is useful when you want to log the error but still propagate it up the call stack.
+    // This is useful when you want to log the error but still propagate it up the call stack
+    // Essentially, you take in the Error result, log the error, and returns the original error e
     .map_err(|e| {
         tracing::error!("Failed to execute query: {:?}", e);
         e
     })?;
     // Using the `?` operator to return early if the function failed, returning a sqlx::Error
-    // The `?` operator takes that resulting Result and: Ok(value) → unwraps the value and continues execution.
-    // Err(e) → immediately returns the error from the enclosing function (converting its type if necessary).
+    // The `?` operator takes that resulting Result and if:
+    // Ok(value) → unwraps the value and continues execution. (If the result is Ok(value), it unwraps the value and continues executing the function.)
+    // Err(e) → immediately returns the error from the enclosing function (converting its type if necessary). (If the result is Err(e), it immediately returns the error from the enclosing function (converting the error type if necessary).)
 
     Ok(())
 }
