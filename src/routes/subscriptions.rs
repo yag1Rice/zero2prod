@@ -10,6 +10,24 @@ pub struct FormData {
     name: String,
     email: String,
 }
+// Actix-Web's Form::from_request extracts the HTTP request body and attempts
+// to deserialize it into FormData using serde_urlencoded.
+//
+// serde_urlencoded is responsible for interpreting the URL-encoded content,
+// including decoding percent-encoded characters (e.g., %40 into @) and
+// converting '+' characters into spaces.
+//
+// #[derive(serde::Deserialize)] automatically generates the Deserialize
+// trait implementation for FormData, allowing Serde to construct an
+// instance of FormData by mapping the decoded data to its corresponding fields.
+//
+// It is important to note that Deserialize itself does not perform URL
+// decoding. It is format-agnostic and defines how a Rust type can be
+// constructed from a compatible deserializer.
+//
+// This separation of concerns allows the same FormData struct to be
+// deserialized from different formats (e.g., JSON, YAML, or URL-encoded
+// data) without changing its Deserialize implementation.
 
 // Generally speaking, what do we gain by implementing TryFrom/TryInto?
 // Nothing shiny, no new functionality - we are “just” making our intent clearer.
