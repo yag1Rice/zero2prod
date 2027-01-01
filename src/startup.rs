@@ -1,4 +1,7 @@
-use crate::routes::{health_check, subscribe};
+use crate::{
+    email_client::EmailClient,
+    routes::{health_check, subscribe},
+};
 use actix_web::{App, HttpServer, dev::Server, web};
 use sqlx::PgPool;
 use std::net::TcpListener;
@@ -6,9 +9,16 @@ use tracing_actix_web::TracingLogger;
 // We return `Server` and we dropped the `async` keyword
 // We have no .await call, so it is not needed anymore.
 // listener:  we will bind the port on our own with TcpListener and then hand that over to the HttpServer using listen
-pub fn run(listener: TcpListener, dp_conn_pool: PgPool) -> Result<Server, std::io::Error> {
-    // Wrap the connection in a smart pointer
+pub fn run(
+    listener: TcpListener,
+    dp_conn_pool: PgPool,
+    email_client: EmailClient,
+) -> Result<Server, std::io::Error> {
+    // Wrap the connection in a smart pointer (web::Data) to share it across the application state.
     let connection = web::Data::new(dp_conn_pool);
+
+    // Wrap the email client in a smart pointer (web::Data) to share it across the application state.
+    let email_client = web::Data::new(email_client);
 
     let server = HttpServer::new(move || {
         // This creates a new Actix Web application factory.
@@ -27,6 +37,7 @@ pub fn run(listener: TcpListener, dp_conn_pool: PgPool) -> Result<Server, std::i
             .route("/subscriptions", web::post().to(subscribe))
             // Register the connection as part of the application state. Get a pointer copy and attach it to the application state
             .app_data(connection.clone()) // You can add information to the application state using the app_data method on App.
+            .app_data(email_client.clone()) // Add the email client to the application state as well.
     })
     .listen(listener)? // This binds the server to the specified address and port from the listener. The ? operator is used to propagate any errors that may occur during binding.
     .run();

@@ -3,6 +3,7 @@ use sqlx::{Connection, Executor, PgConnection, PgPool};
 use std::net::TcpListener;
 use uuid::Uuid;
 use zero2prod::configuration::{DatabaseSettings, get_configuration};
+use zero2prod::email_client::EmailClient;
 use zero2prod::startup::run;
 use zero2prod::telemetry::{get_subscriber, init_subscriber};
 
@@ -86,7 +87,22 @@ async fn spawn_app() -> TestApp {
 
     let connection_pool = configure_database(&configuration.database).await;
 
-    let server = run(listener, connection_pool.clone()).expect("Failed to bind address");
+    let sender_email = configuration
+        .email
+        .sender_validation()
+        .expect("Failed to validate sender email.");
+
+    let timeout = configuration.email.timeout();
+
+    let email_client = EmailClient::new(
+        configuration.email.base_url,
+        sender_email,
+        configuration.email.authorization_token, // Pass argument from configuration
+        timeout,
+    );
+
+    let server =
+        run(listener, connection_pool.clone(), email_client).expect("Failed to bind address");
     // You need to clone connection_pool because you need to use it in two places that both require ownership:
     // 1) in the run function to start the server and 2) in the TestApp struct to allow tests to access the database.
 
