@@ -62,9 +62,9 @@ impl EmailClient {
         let request_body = SendEmailRequest {
             from: self.sender.as_ref(),
             to: recipient.as_ref(),
-            subject: subject,
-            html_body: html_body,
-            text_body: text_body,
+            subject,
+            html_body,
+            text_body,
         };
 
         self.http_client
